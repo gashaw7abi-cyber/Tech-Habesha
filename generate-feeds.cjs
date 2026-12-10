@@ -4,10 +4,36 @@ const Parser = require("rss-parser");
 const firebaseConfig = require("./firebase-applet-config.json");
 
 const parser = new Parser({
+  timeout: 6000,
+  headers: {
+    "User-Agent": "Mozilla/5.0 (compatible; TechHabeshaBot/1.0; +https://www.techhabesha.com.et/)",
+  },
   customFields: {
     item: ["media:content", "media:thumbnail", "content:encoded", "description"],
   },
 });
+
+function isCleanRssItem(item) {
+  if (!item || !item.title) return false;
+  const title = String(item.title || "");
+  const content = String(item.content || "");
+  const link = String(item.link || "");
+  const source = String(item.source || "");
+
+  if (/^gear\s*latest$/i.test(source.trim()) || source === "Hacker News") return false;
+  if (/\/(coupons?|promo-codes?|discount-codes?|vouchers?)\b/i.test(link)) return false;
+  if (/wired\.com\/story\/[^/]*(coupon|promo-code|discount-code|-deal\/?)/i.test(link)) return false;
+
+  const text = `${title}\n${content}`;
+  if (/\b(promo\s*codes?|discount\s*codes?|coupon\s*(codes?|offers?|deals?)?)\b/i.test(text)) return false;
+  if (/\b\d+%\s*off\b|\$\d[\d,]*\s*off\b|\bup\s+to\s+\d+%\s*off\b|\bhalf[- ]price\b/i.test(title)) return false;
+  if (/\b(sponsored\s*(post|content)|paid\s*post|partner\s*content)\b/i.test(text)) return false;
+  if (/\b(gift\s*guide|last-minute\s+gifts?|best\s+(\d+\s+)?gifts?\s+for)\b/i.test(title)) return false;
+  if (/\b(lovehoney|naturepedic|ruggable|barkbox|vivid\s+seats|comfrt|lingerie|couples['’]?\s*play)\b/i.test(text)) return false;
+  if (/^shop\s+the\s+.*\bsale\b/i.test(content.trim())) return false;
+
+  return true;
+}
 
 function sanitizeXmlString(str) {
   if (!str) return "";
@@ -85,6 +111,7 @@ async function fetchFirestoreCustomNews() {
             "",
           link: fields.link?.stringValue || "",
           imageUrl: fields.imageUrl?.stringValue || null,
+          isCustom: true,
         };
       });
   } catch (err) {
@@ -95,44 +122,50 @@ async function fetchFirestoreCustomNews() {
 
 async function fetchExternalRssNews() {
   const rssFeeds = [
-    "https://techcrunch.com/category/gadgets/feed/",
     "https://techcrunch.com/feed/",
+    "https://techcrunch.com/category/artificial-intelligence/feed/",
     "https://www.theverge.com/rss/index.xml",
     "https://www.engadget.com/rss.xml",
+    "https://feeds.arstechnica.com/arstechnica/technology-lab",
+    "https://www.wired.com/feed/tag/ai/latest/rss",
+    "https://www.wired.com/feed/category/science/latest/rss",
   ];
 
   const results = await Promise.all(
     rssFeeds.map(async (feedUrl) => {
       try {
         const feed = await parser.parseURL(feedUrl);
-        return (feed.items || []).slice(0, 15).map((item) => {
-          let imageUrl = null;
-          if (item["media:content"]?.$?.url) {
-            imageUrl = item["media:content"].$.url;
-          } else if (item["media:thumbnail"]?.$?.url) {
-            imageUrl = item["media:thumbnail"].$.url;
-          } else if (item["content:encoded"] || item.content) {
-            const htmlContent = item["content:encoded"] || item.content || "";
-            const imgMatch = htmlContent.match(/<img[^>]+src="([^">]+)"/);
-            if (imgMatch) imageUrl = imgMatch[1];
-          }
+        return (feed.items || [])
+          .slice(0, 15)
+          .map((item) => {
+            let imageUrl = null;
+            if (item["media:content"]?.$?.url) {
+              imageUrl = item["media:content"].$.url;
+            } else if (item["media:thumbnail"]?.$?.url) {
+              imageUrl = item["media:thumbnail"].$.url;
+            } else if (item["content:encoded"] || item.content) {
+              const htmlContent = item["content:encoded"] || item.content || "";
+              const imgMatch = htmlContent.match(/<img[^>]+src="([^">]+)"/);
+              if (imgMatch) imageUrl = imgMatch[1];
+            }
 
-          let cleanDesc = item.contentSnippet || "";
-          if (!cleanDesc && (item.description || item["content:encoded"] || item.content)) {
-            const rawDesc = item.description || item["content:encoded"] || item.content || "";
-            cleanDesc = rawDesc.replace(/<[^>]+>/g, "").trim();
-          }
+            let cleanDesc = item.contentSnippet || "";
+            if (!cleanDesc && (item.description || item["content:encoded"] || item.content)) {
+              const rawDesc = item.description || item["content:encoded"] || item.content || "";
+              cleanDesc = rawDesc.replace(/<[^>]+>/g, "").trim();
+            }
 
-          return {
-            id: item.guid || item.link || item.title,
-            title: item.title || "Tech News",
-            source: feed.title || "Tech Habesha",
-            date: item.isoDate || item.pubDate || new Date().toISOString(),
-            content: cleanDesc,
-            link: item.link || "",
-            imageUrl,
-          };
-        });
+            return {
+              id: item.guid || item.link || item.title,
+              title: item.title || "Tech News",
+              source: feed.title || "Tech Habesha",
+              date: item.isoDate || item.pubDate || new Date().toISOString(),
+              content: cleanDesc,
+              link: item.link || "",
+              imageUrl,
+            };
+          })
+          .filter(isCleanRssItem);
       } catch (e) {
         return [];
       }

@@ -40,6 +40,7 @@ interface NewsItem {
   link: string;
   imageUrl?: string;
   metaDescription?: string;
+  isCustom?: boolean;
 }
 
 const isCleanNewsItem = (item: any): boolean => {
@@ -47,13 +48,31 @@ const isCleanNewsItem = (item: any): boolean => {
   const content = String(item.content || "");
   const title = String(item.title || "");
   const source = String(item.source || "");
+  const link = String(item.link || "");
   const id = String(item.id || "");
-  
+
   // Reject Hacker News and score/points snippets completely
   if (source === "Hacker News") return false;
   if (id.startsWith("hn-")) return false;
   if (/Score:\s*\d+\s*points/i.test(content) || /Score:\s*\d+\s*points/i.test(title)) return false;
   if (/points\s+by\s+[a-zA-Z0-9_-]+/i.test(content)) return false;
+
+  // Never filter out admin-published custom articles
+  if (item.isCustom === true) return true;
+
+  // Reject promotional / coupon / discount / gift-guide affiliate ads from external RSS feeds
+  if (/^gear\s*latest$/i.test(source.trim())) return false;
+  if (/\/(coupons?|promo-codes?|discount-codes?|vouchers?)\b/i.test(link)) return false;
+  if (/wired\.com\/story\/[^/]*(coupon|promo-code|discount-code|-deal\/?)/i.test(link)) return false;
+
+  const text = `${title}\n${content}`;
+  if (/\b(promo\s*codes?|discount\s*codes?|coupon\s*(codes?|offers?|deals?)?)\b/i.test(text)) return false;
+  if (/\b\d+%\s*off\b|\$\d[\d,]*\s*off\b|\bup\s+to\s+\d+%\s*off\b|\bhalf[- ]price\b/i.test(title)) return false;
+  if (/\b(sponsored\s*(post|content)|paid\s*post|partner\s*content)\b/i.test(text)) return false;
+  if (/\b(gift\s*guide|last-minute\s+gifts?|best\s+(\d+\s+)?gifts?\s+for)\b/i.test(title)) return false;
+  if (/\b(lovehoney|naturepedic|ruggable|barkbox|vivid\s+seats|comfrt|lingerie|couples['’]?\s*play)\b/i.test(text)) return false;
+  if (/^shop\s+the\s+.*\bsale\b/i.test(content.trim())) return false;
+
   return true;
 };
 
@@ -77,11 +96,12 @@ const deduplicateNewsItems = (items: NewsItem[]): NewsItem[] => {
 
 const getCachedNews = (): NewsItem[] => {
   try {
-    // Thoroughly purge old legacy keys that contained Hacker News
+    // Purge legacy cache keys including v3 that may contain Gear Latest coupon ads
     localStorage.removeItem('cached_tech_news_v1');
     localStorage.removeItem('cached_tech_news_v2');
+    localStorage.removeItem('cached_tech_news_v3');
 
-    const cached = localStorage.getItem('cached_tech_news_v3');
+    const cached = localStorage.getItem('cached_tech_news_v4');
     if (cached) {
       const parsed = JSON.parse(cached);
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -462,12 +482,13 @@ export default function App() {
   const fetchClientSideNews = async (): Promise<NewsItem[]> => {
     let combined: NewsItem[] = [];
 
-    // RSS via public rss2json API (TechCrunch, The Verge, Engadget)
+    // RSS via public rss2json API (TechCrunch, The Verge, Engadget, Ars Technica, Wired AI/Science)
     const rssFeeds = [
-      "https://techcrunch.com/category/gadgets/feed/",
       "https://techcrunch.com/feed/",
       "https://www.theverge.com/rss/index.xml",
-      "https://www.engadget.com/rss.xml"
+      "https://www.engadget.com/rss.xml",
+      "https://feeds.arstechnica.com/arstechnica/technology-lab",
+      "https://www.wired.com/feed/tag/ai/latest/rss"
     ];
 
     for (const feed of rssFeeds) {
@@ -520,7 +541,8 @@ export default function App() {
                 content: data.content,
                 metaDescription: data.metaDescription || undefined,
                 link: data.link || "",
-                imageUrl: data.imageUrl || undefined
+                imageUrl: data.imageUrl || undefined,
+                isCustom: true
               };
             });
           }
@@ -558,7 +580,8 @@ export default function App() {
                     content: f.content?.stringValue || "",
                     metaDescription: f.metaDescription?.stringValue || undefined,
                     link: f.link?.stringValue || "",
-                    imageUrl: f.imageUrl?.stringValue || undefined
+                    imageUrl: f.imageUrl?.stringValue || undefined,
+                    isCustom: true
                   };
                 });
             }
@@ -607,7 +630,8 @@ export default function App() {
         cleanList.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setNews(cleanList);
         try {
-          localStorage.setItem('cached_tech_news_v3', JSON.stringify(cleanList.slice(0, 100)));
+          localStorage.setItem('cached_tech_news_v4', JSON.stringify(cleanList.slice(0, 100)));
+          localStorage.removeItem('cached_tech_news_v3');
           localStorage.removeItem('cached_tech_news_v2');
           localStorage.removeItem('cached_tech_news_v1');
         } catch (e) {
