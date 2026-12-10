@@ -96,12 +96,13 @@ const deduplicateNewsItems = (items: NewsItem[]): NewsItem[] => {
 
 const getCachedNews = (): NewsItem[] => {
   try {
-    // Purge legacy cache keys including v3 that may contain Gear Latest coupon ads
+    // Purge legacy cache keys
     localStorage.removeItem('cached_tech_news_v1');
     localStorage.removeItem('cached_tech_news_v2');
     localStorage.removeItem('cached_tech_news_v3');
+    localStorage.removeItem('cached_tech_news_v4');
 
-    const cached = localStorage.getItem('cached_tech_news_v4');
+    const cached = localStorage.getItem('cached_tech_news_v5');
     if (cached) {
       const parsed = JSON.parse(cached);
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -310,7 +311,7 @@ export default function App() {
         },
         "author": [{
           "@type": "Organization",
-          "name": selectedNews.source || "Tech Habesha",
+          "name": "Tech Habesha",
           "url": "https://www.techhabesha.com.et/"
         }],
         "publisher": {
@@ -461,11 +462,9 @@ export default function App() {
     }
   }, [isAdmin]);
 
-  const handleDeleteNews = async (id: string, source: string) => {
+  const handleDeleteNews = async (id: string, isCustom?: boolean) => {
     if (!isAdmin) return;
-    const isRss = source === "Hacker News" || source === "TechCrunch" || source === "The Verge" || source === "Engadget";
-    if (isRss) {
-      // In a real app we'd show a toast, but alert is blocked in iframe
+    if (!isCustom) {
       console.warn("You cannot delete imported RSS feed news.");
       return;
     }
@@ -504,7 +503,7 @@ export default function App() {
             const feedNews = data.items.map((item: any) => ({
               id: item.guid || item.link || Math.random().toString(),
               title: item.title,
-              source: data.feed?.title || "Tech Habesha",
+              source: "Tech Habesha",
               date: item.pubDate || new Date().toISOString(),
               content: item.description?.replace(/<[^>]+>/g, '').trim(),
               link: item.link,
@@ -630,7 +629,8 @@ export default function App() {
         cleanList.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setNews(cleanList);
         try {
-          localStorage.setItem('cached_tech_news_v4', JSON.stringify(cleanList.slice(0, 100)));
+          localStorage.setItem('cached_tech_news_v5', JSON.stringify(cleanList.slice(0, 100)));
+          localStorage.removeItem('cached_tech_news_v4');
           localStorage.removeItem('cached_tech_news_v3');
           localStorage.removeItem('cached_tech_news_v2');
           localStorage.removeItem('cached_tech_news_v1');
@@ -1110,9 +1110,9 @@ export default function App() {
             <div className="p-5 border-b border-slate-800 flex justify-between items-start gap-4">
               <h3 className="text-xl md:text-2xl font-bold text-slate-100 pr-8 flex-grow">{selectedNews.title}</h3>
               <div className="flex gap-2 shrink-0">
-                {isAdmin && selectedNews.source !== "Hacker News" && selectedNews.source !== "TechCrunch" && selectedNews.source !== "The Verge" && selectedNews.source !== "Engadget" && (
+                {isAdmin && selectedNews.isCustom && (
                   <button 
-                    onClick={() => handleDeleteNews(selectedNews.id, selectedNews.source)} 
+                    onClick={() => handleDeleteNews(String(selectedNews.id), selectedNews.isCustom)} 
                     className="text-rose-400 hover:text-white transition-colors cursor-pointer bg-rose-950/50 hover:bg-rose-900/50 p-2 rounded-full"
                     title="Delete Post"
                   >
@@ -1136,7 +1136,7 @@ export default function App() {
               <div className="px-6 py-3 flex justify-between items-center bg-slate-900 border-b border-slate-800 shrink-0">
                 <div className="flex gap-4">
                   <span className="text-sm font-medium text-emerald-400 bg-emerald-500/10 px-3 py-1 rounded-md">
-                    {selectedNews.source === "Engadget - Technology News & Expert Reviews" || selectedNews.source === "Engadget" || selectedNews.source === "The Verge" || selectedNews.source === "Hacker News" ? "TECH HABESHA" : selectedNews.source}
+                    TECH HABESHA
                   </span>
                   <span className="text-sm text-slate-400 py-1 font-medium">
                     {new Date(selectedNews.date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}
@@ -1608,7 +1608,7 @@ const NewsCard: React.FC<{ item: NewsItem, onClick: () => void }> = ({ item, onC
       <div className="p-4 md:p-6 flex flex-col flex-grow">
         <div className="flex mb-4">
           <span className="text-xs font-bold text-emerald-400 border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 rounded-full tracking-wider">
-            {item.source === "Engadget - Technology News & Expert Reviews" || item.source === "Engadget" || item.source === "The Verge" || item.source === "Hacker News" || item.source === "TechCrunch" ? "TECH HABESHA" : item.source.toUpperCase()}
+            TECH HABESHA
           </span>
         </div>
         <h3 className="text-xl md:text-xl font-bold md:mb-3 text-slate-100 group-hover:text-emerald-400 transition-colors leading-snug">

@@ -128,7 +128,7 @@ export default async function handler(req: any, res: any) {
           return {
             id: item.guid || item.link || item.title,
             title: item.title || "Tech News",
-            source: feed.title || "Tech Habesha",
+            source: "Tech Habesha",
             date: item.isoDate || item.pubDate || new Date().toISOString(),
             content: (item.contentSnippet || item.description || "").replace(/<[^>]+>/g, "").trim(),
             link: item.link || "",

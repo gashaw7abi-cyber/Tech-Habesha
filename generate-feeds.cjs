@@ -158,7 +158,7 @@ async function fetchExternalRssNews() {
             return {
               id: item.guid || item.link || item.title,
               title: item.title || "Tech News",
-              source: feed.title || "Tech Habesha",
+              source: "Tech Habesha",
               date: item.isoDate || item.pubDate || new Date().toISOString(),
               content: cleanDesc,
               link: item.link || "",

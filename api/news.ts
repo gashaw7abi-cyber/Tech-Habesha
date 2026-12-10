@@ -74,7 +74,7 @@ export default async function handler(req: any, res: any) {
           return {
             id: item.guid || item.link || Math.random().toString(),
             title: item.title,
-            source: feed.title || "Tech Habesha",
+            source: "Tech Habesha",
             date: item.isoDate || item.pubDate || new Date().toISOString(),
             content: cleanDesc,
             link: item.link,
