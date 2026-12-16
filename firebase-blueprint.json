@@ -1,36 +1,59 @@
 {
-  "projectInfo": {
-    "project": "tech-habesha-c1071"
-  },
-  "collections": [
-    {
-      "name": "custom_news",
-      "fields": [
-        {
-          "name": "title",
-          "type": "string"
-        },
-        {
-          "name": "content",
-          "type": "string"
-        },
-        {
-          "name": "source",
-          "type": "string"
-        },
-        {
-          "name": "imageUrl",
-          "type": "string"
-        },
-        {
-          "name": "date",
-          "type": "timestamp"
-        },
-        {
-          "name": "authorId",
-          "type": "string"
-        }
-      ]
+  "entities": {
+    "CustomNews": {
+      "title": "CustomNews",
+      "description": "Tech news article published by an administrator.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 50000 },
+        "source": { "type": "string", "maxLength": 100 },
+        "link": { "type": "string", "maxLength": 1000 },
+        "imageUrl": { "type": "string", "maxLength": 1000 },
+        "metaDescription": { "type": "string", "maxLength": 160 },
+        "date": { "type": "string", "format": "date-time" },
+        "authorId": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["title", "content", "date", "authorId"]
+    },
+    "Stats": {
+      "title": "Stats",
+      "description": "Visit counter documents.",
+      "type": "object",
+      "properties": {
+        "count": { "type": "number" }
+      },
+      "required": ["count"]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Inquiry submitted via the Contact Us form for admin review and email reply.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "minLength": 5, "maxLength": 180 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 5000 },
+        "status": { "type": "string", "enum": ["new", "read", "replied"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "repliedAt": { "type": "string", "format": "date-time" },
+        "adminReplyNote": { "type": "string", "maxLength": 2000 }
+      },
+      "required": ["fullName", "email", "category", "message", "status", "createdAt"]
     }
-  ]
+  },
+  "firestore": {
+    "/custom_news/{documentId}": {
+      "schema": { "$ref": "#/entities/CustomNews" },
+      "description": "Admin-published tech news articles."
+    },
+    "/stats/{documentId}": {
+      "schema": { "$ref": "#/entities/Stats" },
+      "description": "Total and daily visit statistics."
+    },
+    "/contact_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ContactMessage" },
+      "description": "Contact Us inquiries stored for admin dashboard triage and email reply."
+    }
+  }
 }

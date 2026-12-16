@@ -22,14 +22,88 @@ import {
   Check,
   ExternalLink,
   Mail,
-  AlertTriangle
+  AlertTriangle,
+  Clock,
+  Sparkles,
+  Inbox,
+  Reply,
+  Copy,
+  CheckCircle2,
+  ChevronDown
 } from "lucide-react";
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { signInWithPopup, signInWithRedirect, getRedirectResult, signOut, onAuthStateChanged, User } from "firebase/auth";
-import { collection, addDoc, serverTimestamp, getDocs, orderBy, limit, query, doc, setDoc, increment, getDoc, deleteDoc } from "firebase/firestore";
+import { collection, addDoc, serverTimestamp, getDocs, orderBy, limit, query, doc, setDoc, increment, getDoc, deleteDoc, onSnapshot, updateDoc } from "firebase/firestore";
 import { auth, googleProvider, db } from "./firebase";
 import firebaseConfig from "./firebase-applet-config.json";
 import { techLogo } from "./logo";
+
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+interface FirestoreErrorInfo {
+  error: string;
+  operationType: OperationType;
+  path: string | null;
+  authInfo: {
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo?: {
+      providerId?: string | null;
+      email?: string | null;
+    }[];
+  };
+}
+
+function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo: auth.currentUser?.providerData?.map(provider => ({
+        providerId: provider.providerId,
+        email: provider.email,
+      })) || []
+    },
+    operationType,
+    path
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+interface ContactMessage {
+  id: string;
+  fullName: string;
+  email: string;
+  category: string;
+  message: string;
+  status: 'new' | 'read' | 'replied';
+  createdAt: string;
+  repliedAt?: string;
+  adminReplyNote?: string;
+}
+
+const CONTACT_CATEGORIES = [
+  { value: "Advertising & Sponsorship Inquiry", label: "📢 Advertising & Sponsorship Inquiry" },
+  { value: "Tech News Tip / Story Submission", label: "📰 Tech News Tip / Story Submission" },
+  { value: "Partnership & Collaboration", label: "🤝 Partnership & Collaboration" },
+  { value: "Website Feedback & Bug Report", label: "🐛 Website Feedback & Bug Report" },
+  { value: "General Inquiry", label: "💬 General Inquiry" },
+];
 
 interface NewsItem {
   id: string | number;
@@ -255,6 +329,34 @@ export default function App() {
   const [adminPostError, setAdminPostError] = useState<string | null>(null);
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
 
+  // Admin Dashboard & Contact Us states
+  const [adminTab, setAdminTab] = useState<'post' | 'messages'>('post');
+  const [contactMessages, setContactMessages] = useState<ContactMessage[]>([]);
+  const [loadingMessages, setLoadingMessages] = useState<boolean>(false);
+  const [messageFilter, setMessageFilter] = useState<'all' | 'new' | 'replied'>('all');
+  const [replyingId, setReplyingId] = useState<string | null>(null);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [copiedEmailId, setCopiedEmailId] = useState<string | null>(null);
+  const [copiedOfficialEmail, setCopiedOfficialEmail] = useState<boolean>(false);
+
+  const [contactFullName, setContactFullName] = useState<string>("");
+  const [contactEmail, setContactEmail] = useState<string>("");
+  const [contactCategory, setContactCategory] = useState<string>(CONTACT_CATEGORIES[0].value);
+  const [contactMessage, setContactMessage] = useState<string>("");
+  const [contactSubmitting, setContactSubmitting] = useState<boolean>(false);
+  const [contactError, setContactError] = useState<string | null>(null);
+  const [contactSuccess, setContactSuccess] = useState<boolean>(false);
+
+  const unreadMessagesCount = useMemo(
+    () => contactMessages.filter((m) => m.status === 'new').length,
+    [contactMessages]
+  );
+
+  const filteredContactMessages = useMemo(() => {
+    if (messageFilter === 'all') return contactMessages;
+    return contactMessages.filter((m) => m.status === messageFilter);
+  }, [contactMessages, messageFilter]);
+
   const handleModalShare = async () => {
     if (!selectedNews) return;
     await shareContent(selectedNews.title, selectedNews.content, selectedNews.imageUrl, selectedNews.id || selectedNews.link || selectedNews.title);
@@ -461,6 +563,171 @@ export default function App() {
       fetchVisits();
     }
   }, [isAdmin]);
+
+  useEffect(() => {
+    if (!isAdmin || !user) {
+      setContactMessages([]);
+      return;
+    }
+
+    setLoadingMessages(true);
+    const messagesQuery = query(
+      collection(db, "contact_messages"),
+      orderBy("createdAt", "desc"),
+      limit(100)
+    );
+
+    const unsubscribe = onSnapshot(
+      messagesQuery,
+      (snapshot) => {
+        const list: ContactMessage[] = snapshot.docs.map((docSnap) => {
+          const data = docSnap.data();
+          return {
+            id: docSnap.id,
+            fullName: data.fullName || "Visitor",
+            email: data.email || "",
+            category: data.category || "General Inquiry",
+            message: data.message || "",
+            status: data.status || 'new',
+            createdAt: data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString(),
+            repliedAt: data.repliedAt?.toDate?.()?.toISOString() || undefined,
+            adminReplyNote: data.adminReplyNote || undefined,
+          };
+        });
+        setContactMessages(list);
+        setLoadingMessages(false);
+      },
+      (error) => {
+        setLoadingMessages(false);
+        if (error?.message?.includes("Missing or insufficient permissions")) {
+          handleFirestoreError(error, OperationType.LIST, "contact_messages");
+        } else {
+          console.warn("Notice: could not listen to contact_messages:", error);
+        }
+      }
+    );
+
+    return () => unsubscribe();
+  }, [isAdmin, user]);
+
+  const handleContactSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setContactError(null);
+
+    const trimmedName = contactFullName.trim();
+    const trimmedEmail = contactEmail.trim();
+    const trimmedCategory = contactCategory.trim();
+    const trimmedMessage = contactMessage.trim();
+
+    if (trimmedName.length < 2) {
+      setContactError("Please enter your full name (at least 2 characters).");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setContactError("Please enter a valid email address.");
+      return;
+    }
+    if (trimmedMessage.length < 5) {
+      setContactError("Please write your message in detail (at least 5 characters).");
+      return;
+    }
+
+    setContactSubmitting(true);
+    try {
+      await addDoc(collection(db, "contact_messages"), {
+        fullName: trimmedName.slice(0, 120),
+        email: trimmedEmail.slice(0, 180),
+        category: trimmedCategory.slice(0, 100),
+        message: trimmedMessage.slice(0, 5000),
+        status: "new",
+        createdAt: serverTimestamp(),
+      });
+      setContactSuccess(true);
+      setContactFullName("");
+      setContactEmail("");
+      setContactCategory(CONTACT_CATEGORIES[0].value);
+      setContactMessage("");
+    } catch (error: any) {
+      if (error?.message?.includes("Missing or insufficient permissions")) {
+        try {
+          handleFirestoreError(error, OperationType.CREATE, "contact_messages");
+        } catch (wrappedErr) {
+          console.error(wrappedErr);
+        }
+      }
+      setContactError("Could not send message right now. Please check your internet connection or email us directly at gashaw7abi@gmail.com.");
+    } finally {
+      setContactSubmitting(false);
+    }
+  };
+
+  const handleMarkMessageRead = async (msgId: string) => {
+    if (!isAdmin) return;
+    try {
+      await updateDoc(doc(db, "contact_messages", msgId), {
+        status: "read",
+      });
+    } catch (error: any) {
+      if (error?.message?.includes("Missing or insufficient permissions")) {
+        handleFirestoreError(error, OperationType.UPDATE, `contact_messages/${msgId}`);
+      } else {
+        console.warn("Notice: failed to mark message as read:", error);
+      }
+    }
+  };
+
+  const handleReplyViaEmail = async (msg: ContactMessage, customReplyText?: string) => {
+    const replyText = (customReplyText ?? replyDrafts[msg.id] ?? "").trim();
+    const subject = `Re: [${msg.category}] Tech Habesha`;
+    const body = replyText
+      ? `${replyText}\n\n---\nOn ${new Date(msg.createdAt).toLocaleString()}, ${msg.fullName} <${msg.email}> wrote:\n${msg.message}`
+      : `Hello ${msg.fullName},\n\nThank you for reaching out to Tech Habesha regarding "${msg.category}".\n\n\n\nBest regards,\nTech Habesha Editorial Team\nhttps://www.techhabesha.com.et\n\n---\nOriginal message:\n${msg.message}`;
+
+    const mailtoHref = `mailto:${encodeURIComponent(msg.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    const anchor = document.createElement("a");
+    anchor.href = mailtoHref;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+
+    if (isAdmin) {
+      try {
+        await updateDoc(doc(db, "contact_messages", msg.id), {
+          status: "replied",
+          repliedAt: serverTimestamp(),
+          adminReplyNote: (replyText || "Replied via email app").slice(0, 2000),
+        });
+        setReplyingId(null);
+      } catch (error: any) {
+        if (error?.message?.includes("Missing or insufficient permissions")) {
+          handleFirestoreError(error, OperationType.UPDATE, `contact_messages/${msg.id}`);
+        } else {
+          console.warn("Notice: failed to update message status:", error);
+        }
+      }
+    }
+  };
+
+  const handleDeleteContactMessage = async (msgId: string) => {
+    if (!isAdmin) return;
+    try {
+      await deleteDoc(doc(db, "contact_messages", msgId));
+    } catch (error: any) {
+      if (error?.message?.includes("Missing or insufficient permissions")) {
+        handleFirestoreError(error, OperationType.DELETE, `contact_messages/${msgId}`);
+      } else {
+        console.warn("Notice: failed to delete message:", error);
+      }
+    }
+  };
+
+  const handleCopySenderEmail = async (msgId: string, email: string) => {
+    try {
+      await navigator.clipboard.writeText(email);
+      setCopiedEmailId(msgId);
+      setTimeout(() => setCopiedEmailId(null), 2000);
+    } catch (e) {}
+  };
 
   const handleDeleteNews = async (id: string, isCustom?: boolean) => {
     if (!isAdmin) return;
@@ -803,8 +1070,21 @@ export default function App() {
                     </div>
                   </div>
                   <button 
-                    onClick={() => setShowAdminModal(true)}
-                    className="bg-slate-800 hover:bg-slate-700 text-emerald-400 px-4 py-2 rounded-full font-medium transition-colors flex items-center gap-2 text-sm border border-slate-700"
+                    onClick={() => { setAdminTab('messages'); setShowAdminModal(true); }}
+                    className="relative bg-slate-800 hover:bg-slate-700 text-slate-200 px-3.5 py-2 rounded-full font-medium transition-colors flex items-center gap-2 text-sm border border-slate-700 cursor-pointer"
+                    title="Admin Messages Inbox"
+                  >
+                    <Inbox className="w-4 h-4 text-emerald-400" />
+                    <span>Inbox</span>
+                    {unreadMessagesCount > 0 && (
+                      <span className="bg-emerald-500 text-slate-950 text-xs font-bold px-1.5 py-0.5 rounded-full leading-none">
+                        {unreadMessagesCount}
+                      </span>
+                    )}
+                  </button>
+                  <button 
+                    onClick={() => { setAdminTab('post'); setShowAdminModal(true); }}
+                    className="bg-slate-800 hover:bg-slate-700 text-emerald-400 px-4 py-2 rounded-full font-medium transition-colors flex items-center gap-2 text-sm border border-slate-700 cursor-pointer"
                   >
                     <PlusCircle className="w-4 h-4" /> Post News
                   </button>
@@ -875,12 +1155,26 @@ export default function App() {
                         </div>
                       </div>
                     </div>
-                    <button 
-                      onClick={() => { setShowAdminModal(true); setIsMenuOpen(false); }}
-                      className="w-full bg-slate-800 text-emerald-400 px-5 py-2 rounded-md font-medium cursor-pointer mb-3 flex justify-center items-center gap-2 border border-slate-700"
-                    >
-                      <PlusCircle className="w-4 h-4" /> Post News
-                    </button>
+                    <div className="grid grid-cols-2 gap-2 mb-3">
+                      <button 
+                        onClick={() => { setAdminTab('messages'); setShowAdminModal(true); setIsMenuOpen(false); }}
+                        className="w-full bg-slate-800 text-slate-200 px-3 py-2 rounded-md font-medium cursor-pointer flex justify-center items-center gap-2 border border-slate-700 text-sm"
+                      >
+                        <Inbox className="w-4 h-4 text-emerald-400" />
+                        <span>Inbox</span>
+                        {unreadMessagesCount > 0 && (
+                          <span className="bg-emerald-500 text-slate-950 text-xs font-bold px-1.5 py-0.5 rounded-full leading-none">
+                            {unreadMessagesCount}
+                          </span>
+                        )}
+                      </button>
+                      <button 
+                        onClick={() => { setAdminTab('post'); setShowAdminModal(true); setIsMenuOpen(false); }}
+                        className="w-full bg-slate-800 text-emerald-400 px-3 py-2 rounded-md font-medium cursor-pointer flex justify-center items-center gap-2 border border-slate-700 text-sm"
+                      >
+                        <PlusCircle className="w-4 h-4" /> Post News
+                      </button>
+                    </div>
                   </>
                 )}
                 <a href="https://t.me/TechHabeshas" target="_blank" rel="noopener noreferrer" className="w-full bg-[#2AABEE] hover:bg-[#229ED9] text-white px-5 py-2 rounded-md font-medium cursor-pointer mb-3 flex items-center justify-center gap-2 transition-colors">
@@ -1053,6 +1347,21 @@ export default function App() {
               Subscribe
             </button>
           </form>
+
+          <div className="mt-8">
+            <button
+              type="button"
+              onClick={() => {
+                setContactSuccess(false);
+                setContactError(null);
+                setShowContactUs(true);
+              }}
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-emerald-500/50 text-slate-200 hover:text-emerald-400 font-medium transition-all cursor-pointer text-sm"
+            >
+              <Mail className="w-4 h-4 text-emerald-400" />
+              Contact Editorial Desk & Send Inquiry
+            </button>
+          </div>
         </div>
       </section>
 
@@ -1087,7 +1396,7 @@ export default function App() {
             <a href="https://t.me/TechHabeshas_bot" target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-[#0088cc] transition-colors cursor-pointer" title="Telegram Bot">
               <span className="flex items-center gap-1 font-medium text-xs border border-current rounded-md px-1.5 py-0.5">BOT</span>
             </a>
-            <a href="https://tiktok.com/@tech_habeshas" target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-white transition-colors cursor-pointer" title="TikTok">
+            <a href="https://tiktok.com/@techhabeshas" target="_blank" rel="noopener noreferrer" className="text-slate-400 hover:text-white transition-colors cursor-pointer" title="TikTok">
               {/* Custom TikTok SVG */}
               <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">
                 <path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/>
@@ -1163,131 +1472,337 @@ export default function App() {
           </div>
         </div>
       )}
-      {/* Admin Post Modal */}
+      {/* Admin Dashboard Modal (Inbox + Post News) */}
       {showAdminModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm" onClick={() => setShowAdminModal(false)}>
           <div 
-            className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl shadow-2xl relative flex flex-col max-h-[90vh]"
+            className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-3xl shadow-2xl relative flex flex-col max-h-[90vh]"
             onClick={e => e.stopPropagation()}
           >
-            <div className="p-5 border-b border-slate-800 flex justify-between items-center">
-              <h3 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-                <PlusCircle className="w-5 h-5 text-emerald-500" /> Post Tech News
-              </h3>
+            <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-wrap justify-between items-center gap-3">
+              <div className="flex items-center gap-2 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('messages')}
+                  className={`px-3.5 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+                    adminTab === 'messages'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Inbox className="w-4 h-4" />
+                  <span>Messages</span>
+                  {unreadMessagesCount > 0 && (
+                    <span className={`text-xs font-bold px-1.5 py-0.5 rounded-full leading-none ${
+                      adminTab === 'messages'
+                        ? 'bg-slate-950 text-emerald-400'
+                        : 'bg-emerald-500 text-slate-950'
+                    }`}>
+                      {unreadMessagesCount}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminTab('post')}
+                  className={`px-3.5 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors cursor-pointer ${
+                    adminTab === 'post'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <PlusCircle className="w-4 h-4" />
+                  <span>Post News</span>
+                </button>
+              </div>
               <button onClick={() => setShowAdminModal(false)} className="text-slate-400 hover:text-white transition-colors cursor-pointer bg-slate-800 p-2 rounded-full shrink-0">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-6 overflow-y-auto w-full">
-              {adminPostError && (
-                <div className="mb-4 p-3 bg-rose-500/10 border border-rose-500/20 rounded-lg text-rose-400 text-sm flex items-center gap-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>{adminPostError}</span>
+
+            {adminTab === 'messages' ? (
+              <div className="p-4 sm:p-6 overflow-y-auto w-full space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-bold text-slate-100">Contact Inquiries Inbox</h3>
+                    <p className="text-xs text-slate-400">Messages submitted via Contact Us arrive here in real time. Reply directly via email.</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs">
+                    {(['all', 'new', 'replied'] as const).map((filterKey) => (
+                      <button
+                        key={filterKey}
+                        type="button"
+                        onClick={() => setMessageFilter(filterKey)}
+                        className={`px-3 py-1.5 rounded-md font-medium capitalize transition-colors cursor-pointer ${
+                          messageFilter === filterKey
+                            ? 'bg-slate-800 text-emerald-400'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {filterKey}
+                        {filterKey === 'new' && unreadMessagesCount > 0 ? ` (${unreadMessagesCount})` : ''}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              )}
-              <form 
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  setAdminPostError(null);
-                  setIsPublishing(true);
-                  const form = e.target as HTMLFormElement;
-                  const title = (form.elements.namedItem("title") as HTMLInputElement).value;
-                  const content = (form.elements.namedItem("content") as HTMLTextAreaElement).value;
-                  const source = (form.elements.namedItem("source") as HTMLInputElement).value;
-                  const link = (form.elements.namedItem("link") as HTMLInputElement).value;
-                  const imageUrl = (form.elements.namedItem("imageUrl") as HTMLInputElement).value;
-                  const metaDescription = (form.elements.namedItem("metaDescription") as HTMLTextAreaElement).value;
-                  
-                  try {
-                    await addDoc(collection(db, "custom_news"), {
-                      title,
-                      content,
-                      source,
-                      link,
-                      imageUrl: imageUrl || null,
-                      metaDescription: metaDescription || null,
-                      date: serverTimestamp(),
-                      authorId: user?.uid
-                    });
+
+                {loadingMessages ? (
+                  <div className="py-12 flex flex-col items-center justify-center text-slate-400 gap-2">
+                    <Loader2 className="w-6 h-6 animate-spin text-emerald-500" />
+                    <span className="text-sm">Loading messages...</span>
+                  </div>
+                ) : filteredContactMessages.length === 0 ? (
+                  <div className="py-12 text-center bg-slate-950/60 border border-slate-800 rounded-xl">
+                    <Inbox className="w-10 h-10 text-slate-600 mx-auto mb-3" />
+                    <p className="text-slate-300 font-medium">No {messageFilter !== 'all' ? messageFilter : ''} messages yet</p>
+                    <p className="text-xs text-slate-500 mt-1">New visitor inquiries from Contact Us will appear here.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {filteredContactMessages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={`rounded-xl border p-4 sm:p-5 transition-colors ${
+                          msg.status === 'new'
+                            ? 'bg-slate-950 border-emerald-500/40'
+                            : 'bg-slate-950/60 border-slate-800'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2 mb-3">
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-bold text-slate-100 text-base">{msg.fullName}</span>
+                              {msg.status === 'new' && (
+                                <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                                  New
+                                </span>
+                              )}
+                              {msg.status === 'read' && (
+                                <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">
+                                  Read
+                                </span>
+                              )}
+                              {msg.status === 'replied' && (
+                                <span className="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-400 border border-blue-500/30">
+                                  Replied
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                              <a
+                                href={`mailto:${msg.email}`}
+                                className="text-emerald-400 hover:underline font-medium"
+                              >
+                                {msg.email}
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => handleCopySenderEmail(msg.id, msg.email)}
+                                className="text-slate-500 hover:text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                                title="Copy email"
+                              >
+                                {copiedEmailId === msg.id ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                              </button>
+                              <span>·</span>
+                              <span>{new Date(msg.createdAt).toLocaleString()}</span>
+                            </div>
+                          </div>
+
+                          <span className="text-xs font-medium text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1 rounded-lg">
+                            {msg.category}
+                          </span>
+                        </div>
+
+                        <div className="bg-slate-900/70 border border-slate-800/80 rounded-lg p-3.5 text-sm text-slate-200 whitespace-pre-wrap leading-relaxed mb-3">
+                          {msg.message}
+                        </div>
+
+                        {msg.adminReplyNote && (
+                          <div className="mb-3 p-3 rounded-lg bg-blue-500/10 border border-blue-500/20 text-xs text-blue-200">
+                            <span className="font-semibold text-blue-300">Reply Note{msg.repliedAt ? ` (${new Date(msg.repliedAt).toLocaleString()})` : ''}: </span>
+                            {msg.adminReplyNote}
+                          </div>
+                        )}
+
+                        {replyingId === msg.id ? (
+                          <div className="mt-3 space-y-2.5 bg-slate-900 border border-slate-800 rounded-xl p-3">
+                            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                              Write Email Reply to {msg.email}
+                            </label>
+                            <textarea
+                              rows={3}
+                              value={replyDrafts[msg.id] ?? ""}
+                              onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [msg.id]: e.target.value }))}
+                              placeholder={`Hello ${msg.fullName}, thank you for contacting Tech Habesha...`}
+                              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+                            />
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setReplyingId(null)}
+                                className="px-3 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-slate-800 cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleReplyViaEmail(msg)}
+                                className="px-4 py-1.5 rounded-lg text-xs font-bold bg-emerald-500 hover:bg-emerald-400 text-slate-950 inline-flex items-center gap-1.5 cursor-pointer"
+                              >
+                                <Mail className="w-3.5 h-3.5" />
+                                Open Email App & Mark Replied
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setReplyingId(msg.id)}
+                                className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                              >
+                                <Reply className="w-3.5 h-3.5" />
+                                Reply via Email
+                              </button>
+                              {msg.status === 'new' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleMarkMessageRead(msg.id)}
+                                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer border border-slate-700"
+                                >
+                                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                                  Mark Read
+                                </button>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteContactMessage(msg.id)}
+                              className="p-1.5 rounded-lg text-rose-400 hover:text-white hover:bg-rose-900/40 transition-colors cursor-pointer"
+                              title="Delete message"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-6 overflow-y-auto w-full">
+                {adminPostError && (
+                  <div className="mb-4 p-3 bg-rose-500/10 border border-rose-500/20 rounded-lg text-rose-400 text-sm flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{adminPostError}</span>
+                  </div>
+                )}
+                <form 
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setAdminPostError(null);
+                    setIsPublishing(true);
+                    const form = e.target as HTMLFormElement;
+                    const title = (form.elements.namedItem("title") as HTMLInputElement).value;
+                    const content = (form.elements.namedItem("content") as HTMLTextAreaElement).value;
+                    const source = (form.elements.namedItem("source") as HTMLInputElement).value;
+                    const link = (form.elements.namedItem("link") as HTMLInputElement).value;
+                    const imageUrl = (form.elements.namedItem("imageUrl") as HTMLInputElement).value;
+                    const metaDescription = (form.elements.namedItem("metaDescription") as HTMLTextAreaElement).value;
                     
-                    form.reset();
-                    setShowAdminModal(false);
-                    fetchUpdatedNews();
-                  } catch (error: any) {
-                    console.warn("Notice: could not publish custom news:", error);
-                    setAdminPostError(error?.message || "Failed to publish news. Please check connection.");
-                  } finally {
-                    setIsPublishing(false);
-                  }
-                }}
-                className="space-y-4"
-              >
-                <div>
-                  <label className="block text-sm font-medium text-slate-400 mb-1">Title</label>
-                  <input type="text" name="title" required className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:border-emerald-500" />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-400 mb-1">Content/Article</label>
-                  <textarea name="content" required rows={6} className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:border-emerald-500"></textarea>
-                </div>
-                <div className="grid grid-cols-2 gap-4">
+                    try {
+                      await addDoc(collection(db, "custom_news"), {
+                        title,
+                        content,
+                        source,
+                        link,
+                        imageUrl: imageUrl || null,
+                        metaDescription: metaDescription || null,
+                        date: serverTimestamp(),
+                        authorId: user?.uid
+                      });
+                      
+                      form.reset();
+                      setShowAdminModal(false);
+                      fetchUpdatedNews();
+                    } catch (error: any) {
+                      console.warn("Notice: could not publish custom news:", error);
+                      setAdminPostError(error?.message || "Failed to publish news. Please check connection.");
+                    } finally {
+                      setIsPublishing(false);
+                    }
+                  }}
+                  className="space-y-4"
+                >
                   <div>
-                    <label className="block text-sm font-medium text-slate-400 mb-1">Source Name</label>
-                    <input type="text" name="source" placeholder="e.g. Habesha Tech" defaultValue="Tech Habesha" className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:border-emerald-500" />
+                    <label className="block text-sm font-medium text-slate-400 mb-1">Title</label>
+                    <input type="text" name="title" required className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:border-emerald-500" />
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-slate-400 mb-1">Read More URL (optional)</label>
-                    <input type="url" name="link" placeholder="https://" className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:border-emerald-500" />
+                    <label className="block text-sm font-medium text-slate-400 mb-1">Content/Article</label>
+                    <textarea name="content" required rows={6} className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:border-emerald-500"></textarea>
                   </div>
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-slate-400 mb-1">Image URL (optional)</label>
-                  <div className="relative">
-                    <ImageIcon className="absolute left-3 top-2.5 w-5 h-5 text-slate-500" />
-                    <input type="url" name="imageUrl" placeholder="https://" className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-10 pr-4 py-2 text-slate-200 focus:outline-none focus:border-emerald-500" />
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-slate-400 mb-1">Source Name</label>
+                      <input type="text" name="source" placeholder="e.g. Habesha Tech" defaultValue="Tech Habesha" className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:border-emerald-500" />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-slate-400 mb-1">Read More URL (optional)</label>
+                      <input type="url" name="link" placeholder="https://" className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:border-emerald-500" />
+                    </div>
                   </div>
-                </div>
-                
-                <div>
-                  <div className="flex justify-between items-center mb-1">
-                    <label className="block text-sm font-medium text-slate-400">Meta Description (SEO)</label>
-                    <span id="meta-counter" className="text-xs text-slate-500">0 / 160</span>
+                  <div>
+                    <label className="block text-sm font-medium text-slate-400 mb-1">Image URL (optional)</label>
+                    <div className="relative">
+                      <ImageIcon className="absolute left-3 top-2.5 w-5 h-5 text-slate-500" />
+                      <input type="url" name="imageUrl" placeholder="https://" className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-10 pr-4 py-2 text-slate-200 focus:outline-none focus:border-emerald-500" />
+                    </div>
                   </div>
-                  <textarea 
-                    name="metaDescription" 
-                    rows={2} 
-                    maxLength={160}
-                    onInput={(e) => {
-                      const counter = document.getElementById('meta-counter');
-                      if (counter) counter.innerText = `${(e.target as HTMLTextAreaElement).value.length} / 160`;
-                    }}
-                    placeholder="Short description for Google Search results..."
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:border-emerald-500"
-                  ></textarea>
-                </div>
-                
-                <div className="pt-4 flex justify-end gap-3">
-                  <button type="button" onClick={() => setShowAdminModal(false)} className="px-5 py-2 rounded-lg text-slate-300 hover:bg-slate-800 transition-colors font-medium cursor-pointer">
-                    Cancel
-                  </button>
-                  <button 
-                    type="submit" 
-                    disabled={isPublishing}
-                    className="bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 px-6 py-2 rounded-lg font-bold transition-colors cursor-pointer flex items-center gap-2"
-                  >
-                    {isPublishing ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" /> Publishing...
-                      </>
-                    ) : (
-                      <>
-                        <PlusCircle className="w-4 h-4" /> Publish News
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
+                  
+                  <div>
+                    <div className="flex justify-between items-center mb-1">
+                      <label className="block text-sm font-medium text-slate-400">Meta Description (SEO)</label>
+                      <span id="meta-counter" className="text-xs text-slate-500">0 / 160</span>
+                    </div>
+                    <textarea 
+                      name="metaDescription" 
+                      rows={2} 
+                      maxLength={160}
+                      onInput={(e) => {
+                        const counter = document.getElementById('meta-counter');
+                        if (counter) counter.innerText = `${(e.target as HTMLTextAreaElement).value.length} / 160`;
+                      }}
+                      placeholder="Short description for Google Search results..."
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:border-emerald-500"
+                    ></textarea>
+                  </div>
+                  
+                  <div className="pt-4 flex justify-end gap-3">
+                    <button type="button" onClick={() => setShowAdminModal(false)} className="px-5 py-2 rounded-lg text-slate-300 hover:bg-slate-800 transition-colors font-medium cursor-pointer">
+                      Cancel
+                    </button>
+                    <button 
+                      type="submit" 
+                      disabled={isPublishing}
+                      className="bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 px-6 py-2 rounded-lg font-bold transition-colors cursor-pointer flex items-center gap-2"
+                    >
+                      {isPublishing ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" /> Publishing...
+                        </>
+                      ) : (
+                        <>
+                          <PlusCircle className="w-4 h-4" /> Publish News
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1429,7 +1944,7 @@ export default function App() {
                   <a href="https://t.me/TechHabeshas" target="_blank" rel="noopener noreferrer" className="px-4 py-2 bg-[#0088cc] hover:bg-[#0077b3] text-white font-medium rounded-lg transition-colors inline-block">
                     Join Our Telegram
                   </a>
-                  <a href="https://tiktok.com/@tech_habeshas" target="_blank" rel="noopener noreferrer" className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-lg transition-colors inline-block border border-slate-600">
+                  <a href="https://tiktok.com/@techhabeshas" target="_blank" rel="noopener noreferrer" className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-lg transition-colors inline-block border border-slate-600">
                     Follow on TikTok
                   </a>
                 </div>
@@ -1441,63 +1956,193 @@ export default function App() {
 
       {/* Contact Us Modal */}
       {showContactUs && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm" onClick={() => setShowContactUs(false)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm" onClick={() => setShowContactUs(false)}>
           <div 
-            className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl relative flex flex-col"
+            className="bg-[#0b1120] border border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl relative flex flex-col max-h-[92vh]"
             onClick={e => e.stopPropagation()}
           >
-            <div className="p-5 border-b border-slate-800 flex justify-between items-center">
-              <h3 className="text-xl font-bold text-slate-100 flex items-center gap-2">Contact Us</h3>
-              <button onClick={() => setShowContactUs(false)} className="text-slate-400 hover:text-white transition-colors cursor-pointer bg-slate-800 p-2 rounded-full shrink-0">
+            <div className="p-5 border-b border-slate-800/80 flex justify-between items-center shrink-0">
+              <h3 className="text-xl font-bold text-slate-100 flex items-center gap-2.5">
+                <Mail className="w-5 h-5 text-emerald-400" />
+                Contact Us
+              </h3>
+              <button onClick={() => setShowContactUs(false)} className="text-slate-400 hover:text-white transition-colors cursor-pointer bg-slate-800/80 p-2 rounded-full shrink-0">
                 <X className="w-5 h-5" />
               </button>
             </div>
             
-            <div className="p-8 text-slate-300 leading-relaxed text-sm space-y-6">
-              <div className="flex justify-center mb-2">
-                <div className="w-16 h-16 bg-emerald-500/20 rounded-full flex items-center justify-center border border-emerald-500/50">
-                  <Mail className="w-8 h-8 text-emerald-400" />
-                </div>
-              </div>
-              
-              <div className="text-center space-y-2">
-                <h4 className="text-lg font-bold text-white">Get in Touch</h4>
-                <p className="text-slate-400">Have questions, feedback, or business inquiries? We'd love to hear from you!</p>
-              </div>
-
-              <div className="space-y-4 bg-slate-950 p-4 rounded-xl border border-slate-800">
-                <div className="flex items-center gap-4">
-                  <div className="w-10 h-10 bg-slate-800 rounded-lg flex items-center justify-center shrink-0">
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-4 text-sm">
+              {/* Official Email Card */}
+              <div className="bg-[#0f172a] border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="w-11 h-11 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center shrink-0">
                     <Mail className="w-5 h-5 text-emerald-400" />
                   </div>
-                  <div>
-                    <div className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-1">Email Us</div>
-                    <a href="mailto:gashaw7abi@gmail.com" className="text-sm font-medium text-slate-200 hover:text-emerald-400 transition-colors">gashaw7abi@gmail.com</a>
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Official Email</div>
+                    <a href="mailto:gashaw7abi@gmail.com" className="text-base font-mono font-medium text-slate-100 hover:text-emerald-400 transition-colors truncate block">
+                      gashaw7abi@gmail.com
+                    </a>
                   </div>
                 </div>
-                
-                <div className="h-px bg-slate-800 w-full"></div>
-                
-                <div className="flex items-center gap-4">
-                  <div className="w-10 h-10 bg-slate-800 rounded-lg flex items-center justify-center shrink-0">
-                    <Send className="w-5 h-5 text-blue-400" />
-                  </div>
-                  <div>
-                    <div className="text-xs text-slate-500 font-medium uppercase tracking-wider mb-1">Telegram</div>
-                    <a href="https://t.me/TechHabeshas" target="_blank" rel="noopener noreferrer" className="text-sm font-medium text-slate-200 hover:text-blue-400 transition-colors">@TechHabeshas</a>
-                  </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText("gashaw7abi@gmail.com");
+                      setCopiedOfficialEmail(true);
+                      setTimeout(() => setCopiedOfficialEmail(false), 2000);
+                    } catch (e) {}
+                  }}
+                  className="p-2 rounded-lg bg-slate-800/70 hover:bg-slate-800 text-slate-300 hover:text-emerald-400 transition-colors cursor-pointer shrink-0"
+                  title="Copy official email"
+                >
+                  {copiedOfficialEmail ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {/* SLA / Editorial Desk Card */}
+              <div className="bg-[#0f172a] border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                <div className="flex items-center gap-2.5 text-slate-300 text-sm">
+                  <Clock className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Replies within 24h</span>
+                  <span className="text-slate-600">·</span>
+                  <a href="https://t.me/TechHabeshas" target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:underline text-xs font-medium inline-flex items-center gap-1">
+                    @TechHabeshas
+                  </a>
+                </div>
+                <div className="flex items-center gap-2.5 text-slate-300 text-sm">
+                  <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>24/7 Live Tech News Editorial Desk</span>
                 </div>
               </div>
 
-              <div className="flex justify-center pt-2">
-                <a 
-                  href="mailto:gashaw7abi@gmail.com" 
-                  className="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold rounded-lg transition-colors inline-flex items-center gap-2"
-                >
-                  <Mail className="w-4 h-4" />
-                  Send an Email
-                </a>
-              </div>
+              {contactSuccess ? (
+                <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-6 text-center space-y-4">
+                  <div className="w-12 h-12 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center mx-auto">
+                    <CheckCircle2 className="w-6 h-6 text-emerald-400" />
+                  </div>
+                  <div className="space-y-1.5">
+                    <h4 className="text-lg font-bold text-white">Message Sent Successfully!</h4>
+                    <p className="text-slate-300 text-sm">
+                      Thank you for reaching out to Tech Habesha. Our team has received your inquiry and will reply to your email within 24 hours.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setContactSuccess(false)}
+                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-medium text-xs cursor-pointer transition-colors"
+                    >
+                      Send Another Message
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setContactSuccess(false); setShowContactUs(false); }}
+                      className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer transition-colors"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleContactSubmit} className="space-y-4 pt-1">
+                  {contactError && (
+                    <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+                      <span>{contactError}</span>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                      Your Full Name <span className="text-emerald-400">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={120}
+                      value={contactFullName}
+                      onChange={(e) => setContactFullName(e.target.value)}
+                      placeholder="e.g. Abebe Bikila"
+                      className="w-full bg-[#0f172a] border border-slate-800 rounded-xl px-4 py-3 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                      Email Address <span className="text-emerald-400">*</span>
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      maxLength={180}
+                      value={contactEmail}
+                      onChange={(e) => setContactEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="w-full bg-[#0f172a] border border-slate-800 rounded-xl px-4 py-3 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 transition-colors"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                      Subject Category
+                    </label>
+                    <div className="relative">
+                      <select
+                        value={contactCategory}
+                        onChange={(e) => setContactCategory(e.target.value)}
+                        className="w-full appearance-none bg-[#0f172a] border-2 border-emerald-500/70 rounded-xl px-4 py-3 pr-10 text-slate-100 font-medium focus:outline-none focus:border-emerald-400 transition-colors cursor-pointer"
+                      >
+                        {CONTACT_CATEGORIES.map((cat) => (
+                          <option key={cat.value} value={cat.value} className="bg-slate-900 text-slate-100">
+                            {cat.label}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-2">
+                      Your Message Details <span className="text-emerald-400">*</span>
+                    </label>
+                    <textarea
+                      required
+                      minLength={5}
+                      maxLength={5000}
+                      rows={4}
+                      value={contactMessage}
+                      onChange={(e) => setContactMessage(e.target.value)}
+                      placeholder="Write your message, tech news tip, or feedback in detail here..."
+                      className="w-full bg-[#0f172a] border border-slate-800 rounded-xl px-4 py-3 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 transition-colors resize-y"
+                    />
+                  </div>
+
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-xs text-slate-500">Your inquiry is handled securely.</span>
+                    <button
+                      type="submit"
+                      disabled={contactSubmitting}
+                      className="px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-extrabold text-xs uppercase tracking-wider inline-flex items-center gap-2 transition-all cursor-pointer shadow-[0_0_20px_rgba(16,185,129,0.25)]"
+                    >
+                      {contactSubmitting ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          Sending...
+                        </>
+                      ) : (
+                        <>
+                          <Send className="w-4 h-4" />
+                          Send Message
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           </div>
         </div>

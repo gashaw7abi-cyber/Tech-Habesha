@@ -1,9 +1,26 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function isAdmin() {
       return request.auth != null &&
         request.auth.token.email != null &&
+        request.auth.token.email_verified == true &&
         (
           request.auth.token.email in [
             "gashaw7abi@gmail.com", "Gashaw7abi@gmail.com",
@@ -18,14 +35,49 @@ service cloud.firestore {
         );
     }
 
+    function isValidContactMessageCreate(data) {
+      return data.keys().hasAll(['fullName', 'email', 'category', 'message', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['fullName', 'email', 'category', 'message', 'status', 'createdAt']) &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 180 &&
+        data.email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        data.category is string && data.category.size() >= 2 && data.category.size() <= 100 &&
+        data.message is string && data.message.size() >= 5 && data.message.size() <= 5000 &&
+        data.status == 'new' &&
+        data.createdAt == request.time;
+    }
+
+    function isValidContactMessageUpdate(data) {
+      return data.keys().hasAll(['fullName', 'email', 'category', 'message', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['fullName', 'email', 'category', 'message', 'status', 'createdAt', 'repliedAt', 'adminReplyNote']) &&
+        data.fullName == existing().fullName &&
+        data.email == existing().email &&
+        data.category == existing().category &&
+        data.message == existing().message &&
+        data.createdAt == existing().createdAt &&
+        data.status in ['new', 'read', 'replied'] &&
+        (!('repliedAt' in data) || data.repliedAt is timestamp) &&
+        (!('adminReplyNote' in data) || (data.adminReplyNote is string && data.adminReplyNote.size() <= 2000));
+    }
+
     match /custom_news/{documentId} {
       allow read: if true;
       allow write: if isAdmin();
     }
+
     match /stats/{documentId} {
       allow read: if isAdmin();
       allow write: if true;
     }
+
+    match /contact_messages/{messageId} {
+      allow get: if isValidId(messageId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(messageId) && isValidContactMessageCreate(incoming());
+      allow update: if isValidId(messageId) && isAdmin() &&
+        isValidContactMessageUpdate(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'repliedAt', 'adminReplyNote']);
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
   }
 }
-
