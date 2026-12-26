@@ -1207,26 +1207,91 @@ export default function App() {
       </nav>
 
       {/* News Section (API Data) */}
-      <section id="news" className="pt-20 pb-12 md:pb-16 border-b border-slate-800">
+      <section id="news" className="pt-20 pb-12 md:pb-20 border-b border-slate-800">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-end mb-8 md:mb-12">
+          <div className="flex flex-col md:flex-row justify-between items-start md:items-end pb-5 mb-8 md:mb-10 border-b border-slate-800/80 gap-2">
             <div>
-              <h2 className="text-3xl md:text-4xl font-bold mb-2">Latest Tech News</h2>
-              <p className="text-emerald-400 font-medium text-lg">ትኩስ የቴክኖሎጂ ዜናዎች</p>
+              <h2 className="text-3xl md:text-4xl font-bold mb-1.5 tracking-tight">Latest Tech News</h2>
+              <p className="text-emerald-400 font-medium text-base md:text-lg">ትኩስ የቴክኖሎጂ ዜናዎች</p>
             </div>
+            {displayedNews.length > 0 && (
+              <p className="hidden md:block text-sm text-slate-500 tabular-nums">
+                {displayedNews.length} {displayedNews.length === 1 ? "article" : "articles"}
+              </p>
+            )}
           </div>
           
           {displayedNews.length > 0 ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-y-0 md:gap-6 -mx-4 sm:mx-0 bg-[#0d131f] md:bg-transparent">
-              {displayedNews.map((item, index) => (
-                <NewsCard key={`${item.id || item.link || 'item'}-${index}`} item={item} onClick={() => setSelectedNews(item)} />
-              ))}
-            </div>
+            (() => {
+              const featuredItem = displayedNews[0];
+              const sideItems = displayedNews.slice(1, 5);
+              const gridItems = displayedNews.slice(5);
+
+              return (
+                <div className="space-y-0 lg:space-y-10 -mx-4 sm:mx-0 bg-[#0d131f] lg:bg-transparent">
+                  {/* Tier 1: Lead Story + Compact Side Headlines on PC */}
+                  <div className={`grid grid-cols-1 gap-0 lg:gap-7 items-stretch ${sideItems.length > 0 ? 'lg:grid-cols-12' : ''}`}>
+                    <div className={sideItems.length > 0 ? 'lg:col-span-7 flex flex-col' : 'flex flex-col'}>
+                      <NewsCard
+                        key={`lead-${featuredItem.id || featuredItem.link || '0'}`}
+                        item={featuredItem}
+                        variant={sideItems.length > 0 ? "lead" : "hero-wide"}
+                        onClick={() => setSelectedNews(featuredItem)}
+                      />
+                    </div>
+                    {sideItems.length > 0 && (
+                      <div className="lg:col-span-5 flex flex-col lg:bg-slate-900/35 lg:border lg:border-slate-800 lg:rounded-2xl lg:overflow-hidden lg:divide-y lg:divide-slate-800/80">
+                        {sideItems.map((item, index) => (
+                          <NewsCard
+                            key={`side-${item.id || item.link || index}`}
+                            item={item}
+                            variant="compact"
+                            onClick={() => setSelectedNews(item)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Tier 2: Balanced 3-Column News Grid on PC */}
+                  {gridItems.length > 0 && (
+                    <div className="lg:pt-2">
+                      <div className="hidden lg:flex items-center justify-between pb-4 mb-6 border-b border-slate-800/70">
+                        <h3 className="text-lg font-semibold text-slate-200 tracking-tight">More Stories</h3>
+                        <span className="text-sm text-slate-500">ተጨማሪ ዜናዎች</span>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-0 md:gap-6">
+                        {gridItems.map((item, index) => (
+                          <NewsCard
+                            key={`${item.id || item.link || 'item'}-${index + 5}`}
+                            item={item}
+                            variant="grid"
+                            onClick={() => setSelectedNews(item)}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()
           ) : loadingNews ? (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-y-0 md:gap-6 -mx-4 sm:mx-0 bg-[#0d131f] md:bg-transparent">
-              {[...Array(6)].map((_, i) => (
-                <NewsSkeletonCard key={i} />
-              ))}
+            <div className="space-y-0 lg:space-y-10 -mx-4 sm:mx-0 bg-[#0d131f] lg:bg-transparent">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-0 lg:gap-7 items-stretch">
+                <div className="lg:col-span-7">
+                  <NewsSkeletonCard variant="lead" />
+                </div>
+                <div className="hidden lg:flex lg:col-span-5 flex-col bg-slate-900/35 border border-slate-800 rounded-2xl overflow-hidden divide-y divide-slate-800/80">
+                  {[...Array(4)].map((_, i) => (
+                    <NewsSkeletonCard key={`sk-side-${i}`} variant="compact" />
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-0 md:gap-6">
+                {[...Array(3)].map((_, i) => (
+                  <NewsSkeletonCard key={`sk-grid-${i}`} variant="grid" />
+                ))}
+              </div>
             </div>
           ) : (
             <div className="text-center py-12 bg-slate-900/50 rounded-2xl border border-slate-800 text-slate-400">
@@ -1234,7 +1299,7 @@ export default function App() {
             </div>
           )}
           
-          <div className="mt-8">
+          <div className="mt-10">
             <GoogleAdPlaceholder slot="news-bottom" />
           </div>
         </div>
@@ -2206,20 +2271,66 @@ function EventCard({ date, title, location, tags }: { date: string, title: strin
   );
 }
 
-const NewsSkeletonCard: React.FC = () => {
+type NewsCardVariant = "lead" | "hero-wide" | "compact" | "grid";
+
+const NewsImage: React.FC<{ src?: string; alt: string; className?: string; imgClassName?: string }> = ({
+  src,
+  alt,
+  className = "",
+  imgClassName = "",
+}) => {
+  const [failed, setFailed] = useState(false);
+
+  if (!src || failed) {
+    return (
+      <div className={`bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 flex flex-col items-center justify-center text-slate-600 ${className}`}>
+        <Newspaper className="w-8 h-8 text-emerald-500/40" />
+      </div>
+    );
+  }
+
   return (
-    <div className="bg-[#0f1523] border-b border-slate-800/80 md:bg-slate-900/40 md:border md:border-slate-800 md:rounded-2xl flex flex-col h-full md:overflow-hidden pb-4 md:pb-0 animate-pulse">
-      <div className="w-full aspect-video bg-slate-800/60 shrink-0"></div>
-      <div className="p-4 md:p-6 flex flex-col flex-grow space-y-4">
-        <div className="w-24 h-5 bg-slate-800/80 rounded-full"></div>
-        <div className="w-full h-5 bg-slate-800/80 rounded"></div>
-        <div className="w-4/5 h-5 bg-slate-800/80 rounded"></div>
-        <div className="space-y-2 flex-grow pt-2">
+    <div className={`bg-slate-900 overflow-hidden relative flex items-center justify-center ${className}`}>
+      <img
+        src={src}
+        alt={alt}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className={`w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-105 ${imgClassName}`}
+        loading="lazy"
+      />
+      <div className="absolute inset-0 bg-gradient-to-t from-slate-950/50 via-transparent to-transparent opacity-50 group-hover:opacity-25 transition-opacity pointer-events-none" />
+    </div>
+  );
+};
+
+const NewsSkeletonCard: React.FC<{ variant?: NewsCardVariant }> = ({ variant = "grid" }) => {
+  if (variant === "compact") {
+    return (
+      <div className="flex-1 flex items-center gap-4 p-4 animate-pulse">
+        <div className="flex-1 min-w-0 space-y-2.5">
+          <div className="w-28 h-3 bg-slate-800/70 rounded"></div>
+          <div className="w-full h-4 bg-slate-800/80 rounded"></div>
+          <div className="w-3/4 h-4 bg-slate-800/80 rounded"></div>
+        </div>
+        <div className="w-28 h-20 rounded-lg bg-slate-800/60 shrink-0"></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`bg-[#0f1523] border-b border-slate-800/80 lg:bg-slate-900/40 lg:border lg:border-slate-800 lg:rounded-2xl flex flex-col h-full lg:overflow-hidden pb-4 lg:pb-0 animate-pulse`}>
+      <div className={`w-full bg-slate-800/60 shrink-0 ${variant === 'lead' ? 'aspect-video lg:aspect-[16/10]' : 'aspect-video lg:aspect-[16/10]'}`}></div>
+      <div className={`p-4 lg:p-6 flex flex-col flex-grow space-y-3.5`}>
+        <div className="w-36 h-3.5 bg-slate-800/70 rounded"></div>
+        <div className={`w-full bg-slate-800/80 rounded ${variant === 'lead' ? 'h-7' : 'h-5'}`}></div>
+        <div className={`w-4/5 bg-slate-800/80 rounded ${variant === 'lead' ? 'h-7' : 'h-5'}`}></div>
+        <div className="space-y-2 flex-grow pt-1">
           <div className="w-full h-3.5 bg-slate-800/40 rounded"></div>
           <div className="w-full h-3.5 bg-slate-800/40 rounded"></div>
           <div className="w-2/3 h-3.5 bg-slate-800/40 rounded"></div>
         </div>
-        <div className="flex justify-between items-center pt-4">
+        <div className="flex justify-between items-center pt-4 border-t border-slate-800/50">
           <div className="w-20 h-4 bg-slate-800/60 rounded"></div>
           <div className="w-8 h-8 bg-slate-800/60 rounded-full"></div>
         </div>
@@ -2228,56 +2339,188 @@ const NewsSkeletonCard: React.FC = () => {
   );
 };
 
-const NewsCard: React.FC<{ item: NewsItem, onClick: () => void }> = ({ item, onClick }) => {
+const NewsCard: React.FC<{ item: NewsItem; onClick: () => void; variant?: NewsCardVariant }> = ({
+  item,
+  onClick,
+  variant = "grid",
+}) => {
   const handleShare = async (e: React.MouseEvent) => {
     e.stopPropagation();
     await shareContent(item.title, item.content, item.imageUrl, item.id || item.link || item.title);
   };
 
+  const formattedDate = new Date(item.date).toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+
+  if (variant === "hero-wide") {
+    return (
+      <article
+        onClick={onClick}
+        className="bg-[#0f1523] border-b border-slate-800/80 lg:bg-slate-900/45 lg:border lg:border-slate-800 lg:rounded-2xl grid grid-cols-1 lg:grid-cols-12 hover:border-emerald-500/40 hover:bg-slate-800/40 transition-colors group h-full lg:overflow-hidden pb-4 lg:pb-0 cursor-pointer items-stretch"
+      >
+        <NewsImage
+          src={item.imageUrl}
+          alt={item.title}
+          className="w-full aspect-video lg:aspect-auto lg:h-full lg:col-span-7 shrink-0"
+        />
+        <div className="p-4 lg:p-8 flex flex-col justify-between lg:col-span-5">
+          <div>
+            <div className="flex items-center gap-2 text-xs text-slate-400 mb-3">
+              <span className="font-semibold text-emerald-400">Tech Habesha</span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums">{formattedDate}</span>
+            </div>
+            <h3 className="text-xl lg:text-3xl font-bold text-slate-100 group-hover:text-emerald-400 transition-colors leading-snug lg:leading-tight text-balance mb-3 lg:mb-4">
+              {item.title}
+            </h3>
+            <p className="text-slate-400 text-sm lg:text-base leading-relaxed whitespace-pre-line lg:line-clamp-4 mb-6">
+              {parseLinks(item.content)}
+            </p>
+          </div>
+          <div className="flex justify-between items-center mt-auto pt-4 lg:border-t lg:border-slate-800/70">
+            <span className="inline-flex items-center gap-1 text-sm font-medium text-emerald-400 group-hover:text-emerald-300 transition-colors">
+              Read story <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+            </span>
+            <button
+              onClick={handleShare}
+              className="p-2.5 bg-slate-800/60 lg:bg-slate-800/40 border border-slate-700/50 rounded-full hover:bg-slate-700 text-slate-300 hover:text-emerald-400 transition-colors cursor-pointer"
+              title="Share to social media"
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  if (variant === "lead") {
+    return (
+      <article
+        onClick={onClick}
+        className="bg-[#0f1523] border-b border-slate-800/80 lg:bg-slate-900/45 lg:border lg:border-slate-800 lg:rounded-2xl flex flex-col hover:border-emerald-500/40 hover:bg-slate-800/40 transition-colors group h-full lg:overflow-hidden pb-4 lg:pb-0 cursor-pointer"
+      >
+        <NewsImage
+          src={item.imageUrl}
+          alt={item.title}
+          className="w-full aspect-video lg:aspect-[16/10] shrink-0"
+        />
+        <div className="p-4 lg:p-6 flex flex-col flex-grow">
+          <div className="flex items-center gap-2 text-xs text-slate-400 mb-2.5 lg:mb-3">
+            <span className="font-semibold text-emerald-400">Tech Habesha</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{formattedDate}</span>
+          </div>
+          <h3 className="text-xl lg:text-2xl xl:text-[26px] font-bold text-slate-100 group-hover:text-emerald-400 transition-colors leading-snug lg:leading-tight text-balance mb-3">
+            {item.title}
+          </h3>
+          <p className="text-slate-400 text-sm lg:text-[15px] mb-5 leading-relaxed whitespace-pre-line lg:line-clamp-3">
+            {parseLinks(item.content)}
+          </p>
+          <div className="flex justify-between items-center mt-auto lg:pt-4 lg:border-t lg:border-slate-800/70">
+            <span className="hidden lg:inline-flex items-center gap-1 text-sm font-medium text-emerald-400 group-hover:text-emerald-300 transition-colors">
+              Read story <ChevronRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+            </span>
+            <span className="lg:hidden text-sm font-semibold text-slate-500 tabular-nums">
+              {formattedDate}
+            </span>
+            <button
+              onClick={handleShare}
+              className="p-2.5 lg:p-2 bg-slate-800/60 lg:bg-slate-800/40 border border-slate-700/50 rounded-full hover:bg-slate-700 text-slate-300 lg:text-slate-400 hover:text-emerald-400 transition-colors cursor-pointer"
+              title="Share to social media"
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  if (variant === "compact") {
+    return (
+      <article
+        onClick={onClick}
+        className="bg-[#0f1523] border-b border-slate-800/80 lg:bg-transparent lg:border-b-0 flex flex-col lg:flex-row lg:items-center lg:gap-4 lg:p-4 lg:flex-1 hover:bg-slate-800/40 transition-colors group cursor-pointer pb-4 lg:pb-4"
+      >
+        <NewsImage
+          src={item.imageUrl}
+          alt={item.title}
+          className="w-full aspect-video lg:w-28 lg:h-20 lg:aspect-[7/5] lg:rounded-lg lg:order-2 shrink-0"
+        />
+        <div className="p-4 lg:p-0 flex flex-col flex-grow min-w-0 lg:order-1">
+          <div className="flex items-center gap-2 text-xs text-slate-400 mb-2 lg:mb-1.5">
+            <span className="font-semibold text-emerald-400">Tech Habesha</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{formattedDate}</span>
+          </div>
+          <h3 className="text-xl lg:text-[15px] font-bold lg:font-semibold text-slate-100 group-hover:text-emerald-400 transition-colors leading-snug lg:line-clamp-2">
+            {item.title}
+          </h3>
+          <p className="text-slate-400 text-sm lg:text-xs mt-3 lg:mt-1.5 mb-5 lg:mb-0 leading-relaxed whitespace-pre-line lg:line-clamp-1">
+            {parseLinks(item.content)}
+          </p>
+          <div className="flex justify-between items-center mt-auto lg:hidden">
+            <span className="text-sm font-semibold text-slate-500 tabular-nums">
+              {formattedDate}
+            </span>
+            <button
+              onClick={handleShare}
+              className="p-2.5 bg-slate-800/60 border border-slate-700/50 rounded-full hover:bg-slate-700 text-slate-300 hover:text-emerald-400 transition-colors cursor-pointer"
+              title="Share to social media"
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
   return (
-    <div 
+    <article
       onClick={onClick}
-      className="bg-[#0f1523] border-b border-slate-800/80 md:bg-slate-900/40 md:border md:border-slate-800 md:rounded-2xl flex flex-col hover:border-emerald-500/50 hover:bg-slate-800/40 transition-all group h-full md:overflow-hidden pb-4 md:pb-0 cursor-pointer"
+      className="bg-[#0f1523] border-b border-slate-800/80 md:bg-slate-900/40 md:border md:border-slate-800 md:rounded-2xl flex flex-col hover:border-emerald-500/40 hover:bg-slate-800/40 transition-colors group h-full md:overflow-hidden pb-4 md:pb-0 cursor-pointer"
     >
-      {item.imageUrl && (
-        <div className="w-full aspect-video bg-slate-900 overflow-hidden shrink-0 relative flex items-center justify-center">
-          <img 
-            src={item.imageUrl} 
-            alt={item.title} 
-            className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-500"
-            loading="lazy"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-slate-950/60 via-transparent to-transparent opacity-60 group-hover:opacity-30 transition-opacity pointer-events-none" />
+      <NewsImage
+        src={item.imageUrl}
+        alt={item.title}
+        className="w-full aspect-video md:aspect-[16/10] shrink-0"
+      />
+      <div className="p-4 md:p-5 flex flex-col flex-grow">
+        <div className="flex items-center gap-2 text-xs text-slate-400 mb-2.5">
+          <span className="font-semibold text-emerald-400">Tech Habesha</span>
+          <span aria-hidden="true">·</span>
+          <span className="tabular-nums">{formattedDate}</span>
         </div>
-      )}
-      <div className="p-4 md:p-6 flex flex-col flex-grow">
-        <div className="flex mb-4">
-          <span className="text-xs font-bold text-emerald-400 border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 rounded-full tracking-wider">
-            TECH HABESHA
-          </span>
-        </div>
-        <h3 className="text-xl md:text-xl font-bold md:mb-3 text-slate-100 group-hover:text-emerald-400 transition-colors leading-snug">
+        <h3 className="text-xl md:text-lg font-bold md:mb-2.5 text-slate-100 group-hover:text-emerald-400 transition-colors leading-snug md:line-clamp-2">
           {item.title}
         </h3>
-        <p className="text-slate-400 text-sm md:text-base flex-grow mb-6 mt-4 md:mt-0 leading-relaxed whitespace-pre-line">
+        <p className="text-slate-400 text-sm mb-5 mt-3 md:mt-0 leading-relaxed whitespace-pre-line md:line-clamp-3">
           {parseLinks(item.content)}
         </p>
-        <div className="flex justify-between items-center mt-auto md:pt-4">
-          <span className="text-sm font-semibold text-slate-500">
-            {new Date(item.date).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+        <div className="flex justify-between items-center mt-auto md:pt-3.5 md:border-t md:border-slate-800/70">
+          <span className="hidden md:inline-flex items-center gap-1 text-xs font-medium text-slate-300 group-hover:text-emerald-400 transition-colors">
+            Read more <ChevronRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
           </span>
-          <button 
+          <span className="md:hidden text-sm font-semibold text-slate-500 tabular-nums">
+            {formattedDate}
+          </span>
+          <button
             onClick={handleShare}
-            className="p-3 bg-slate-800/60 md:bg-slate-800/40 border border-slate-700/50 rounded-full hover:bg-slate-700 md:hover:bg-slate-800 text-slate-300 md:text-slate-400 hover:text-emerald-400 transition-colors"
+            className="p-2.5 md:p-2 bg-slate-800/60 md:bg-slate-800/40 border border-slate-700/50 rounded-full hover:bg-slate-700 text-slate-300 md:text-slate-400 hover:text-emerald-400 transition-colors cursor-pointer"
             title="Share to social media"
           >
-            <Share2 className="w-5 h-5" />
+            <Share2 className="w-4 h-4" />
           </button>
         </div>
       </div>
-    </div>
+    </article>
   );
-}
+};
 
 const GoogleAdPlaceholder: React.FC<{ slot?: string }> = ({ slot }) => {
   return (
