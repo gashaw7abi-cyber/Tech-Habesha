@@ -33,6 +33,107 @@ function isCleanRssItem(item: any): boolean {
   return true;
 }
 
+const ogImageCache = new Map<string, string | null>();
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&#0*38;|&#x0*26;|&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .trim();
+}
+
+function normalizeImageUrl(raw?: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const decoded = decodeHtmlEntities(raw);
+  if (!/^https?:\/\//i.test(decoded)) return null;
+  return decoded;
+}
+
+function extractRssImage(item: any): string | null {
+  const mediaContent = item["media:content"];
+  if (Array.isArray(mediaContent)) {
+    const hit = mediaContent.find((m: any) => m?.$?.url && normalizeImageUrl(m.$.url));
+    if (hit) return normalizeImageUrl(hit.$.url);
+  } else if (mediaContent?.$?.url) {
+    const url = normalizeImageUrl(mediaContent.$.url);
+    if (url) return url;
+  }
+
+  const mediaThumb = item["media:thumbnail"];
+  if (Array.isArray(mediaThumb)) {
+    const hit = mediaThumb.find((m: any) => m?.$?.url && normalizeImageUrl(m.$.url));
+    if (hit) return normalizeImageUrl(hit.$.url);
+  } else if (mediaThumb?.$?.url) {
+    const url = normalizeImageUrl(mediaThumb.$.url);
+    if (url) return url;
+  }
+
+  if (item.enclosure?.url) {
+    const isImg =
+      /^image\//i.test(String(item.enclosure.type || "")) ||
+      /\.(jpe?g|png|webp|gif|avif)(\?|$)/i.test(String(item.enclosure.url));
+    if (isImg) {
+      const url = normalizeImageUrl(item.enclosure.url);
+      if (url) return url;
+    }
+  }
+
+  const htmlSources = [
+    item["content:encoded"],
+    item.content,
+    item.description,
+    item.summary,
+  ];
+  for (const html of htmlSources) {
+    if (typeof html !== "string" || !html) continue;
+    const imgMatch = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+    if (imgMatch?.[1]) {
+      const url = normalizeImageUrl(imgMatch[1]);
+      if (url) return url;
+    }
+  }
+
+  return null;
+}
+
+async function fetchOgImage(articleUrl: string): Promise<string | null> {
+  if (!articleUrl || !/^https?:\/\//i.test(articleUrl)) return null;
+  if (ogImageCache.has(articleUrl)) return ogImageCache.get(articleUrl) ?? null;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch(articleUrl, {
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml",
+      },
+    });
+    if (!res.ok) {
+      ogImageCache.set(articleUrl, null);
+      return null;
+    }
+    const html = await res.text();
+    const match =
+      html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i) ||
+      html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']/i);
+    const resolved = match?.[1] ? normalizeImageUrl(match[1]) : null;
+    if (ogImageCache.size > 500) ogImageCache.clear();
+    ogImageCache.set(articleUrl, resolved);
+    return resolved;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 export default async function handler(req: any, res: any) {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Cache-Control", "s-maxage=300, stale-while-revalidate=600");
@@ -52,18 +153,7 @@ export default async function handler(req: any, res: any) {
       try {
         const feed = await parser.parseURL(feedUrl);
         return (feed.items || []).map((item: any) => {
-          let imageUrl = null;
-          if (item["media:content"]?.$?.url) {
-            imageUrl = item["media:content"].$.url;
-          } else if (item["media:thumbnail"]?.$?.url) {
-            imageUrl = item["media:thumbnail"].$.url;
-          } else if (item["content:encoded"] || item.content) {
-            const htmlContent = item["content:encoded"] || item.content || "";
-            const imgMatch = htmlContent.match(/<img[^>]+src="([^">]+)"/);
-            if (imgMatch) {
-              imageUrl = imgMatch[1];
-            }
-          }
+          const imageUrl = extractRssImage(item);
 
           let cleanDesc = item.contentSnippet || "";
           if (!cleanDesc && (item.description || item["content:encoded"] || item.content)) {
@@ -104,6 +194,18 @@ export default async function handler(req: any, res: any) {
     }
 
     combinedNews.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+    const missingImgItems = combinedNews
+      .filter((item) => !item.imageUrl && item.link && /^https?:\/\//i.test(item.link))
+      .slice(0, 16);
+    if (missingImgItems.length > 0) {
+      await Promise.allSettled(
+        missingImgItems.map(async (item) => {
+          const og = await fetchOgImage(item.link);
+          if (og) item.imageUrl = og;
+        })
+      );
+    }
 
     res.status(200).json(combinedNews.slice(0, 150));
   } catch (error) {

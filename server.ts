@@ -3,6 +3,12 @@ import path from "path";
 import { createServer as createViteServer } from "vite";
 import Parser from "rss-parser";
 import firebaseConfig from "./firebase-applet-config.json";
+import {
+  getCurrentHourInTimezone,
+  hasAutopostCredentials,
+  isCronAuthorized,
+  runAutopostJob,
+} from "./api/_autopost-core";
 
 const parser = new Parser({
   timeout: 6000,
@@ -34,6 +40,107 @@ function isCleanRssItem(item: any): boolean {
   if (/^shop\s+the\s+.*\bsale\b/i.test(content.trim())) return false;
 
   return true;
+}
+
+const ogImageCache = new Map<string, string | null>();
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&#0*38;|&#x0*26;|&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .trim();
+}
+
+function normalizeImageUrl(raw?: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const decoded = decodeHtmlEntities(raw);
+  if (!/^https?:\/\//i.test(decoded)) return null;
+  return decoded;
+}
+
+function extractRssImage(item: any): string | null {
+  const mediaContent = item["media:content"];
+  if (Array.isArray(mediaContent)) {
+    const hit = mediaContent.find((m: any) => m?.$?.url && normalizeImageUrl(m.$.url));
+    if (hit) return normalizeImageUrl(hit.$.url);
+  } else if (mediaContent?.$?.url) {
+    const url = normalizeImageUrl(mediaContent.$.url);
+    if (url) return url;
+  }
+
+  const mediaThumb = item["media:thumbnail"];
+  if (Array.isArray(mediaThumb)) {
+    const hit = mediaThumb.find((m: any) => m?.$?.url && normalizeImageUrl(m.$.url));
+    if (hit) return normalizeImageUrl(hit.$.url);
+  } else if (mediaThumb?.$?.url) {
+    const url = normalizeImageUrl(mediaThumb.$.url);
+    if (url) return url;
+  }
+
+  if (item.enclosure?.url) {
+    const isImg =
+      /^image\//i.test(String(item.enclosure.type || "")) ||
+      /\.(jpe?g|png|webp|gif|avif)(\?|$)/i.test(String(item.enclosure.url));
+    if (isImg) {
+      const url = normalizeImageUrl(item.enclosure.url);
+      if (url) return url;
+    }
+  }
+
+  const htmlSources = [
+    item["content:encoded"],
+    item.content,
+    item.description,
+    item.summary,
+  ];
+  for (const html of htmlSources) {
+    if (typeof html !== "string" || !html) continue;
+    const imgMatch = html.match(/<img[^>]+src=["']([^"']+)["']/i);
+    if (imgMatch?.[1]) {
+      const url = normalizeImageUrl(imgMatch[1]);
+      if (url) return url;
+    }
+  }
+
+  return null;
+}
+
+async function fetchOgImage(articleUrl: string): Promise<string | null> {
+  if (!articleUrl || !/^https?:\/\//i.test(articleUrl)) return null;
+  if (ogImageCache.has(articleUrl)) return ogImageCache.get(articleUrl) ?? null;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 3500);
+  try {
+    const res = await fetch(articleUrl, {
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml",
+      },
+    });
+    if (!res.ok) {
+      ogImageCache.set(articleUrl, null);
+      return null;
+    }
+    const html = await res.text();
+    const match =
+      html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i) ||
+      html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']/i);
+    const resolved = match?.[1] ? normalizeImageUrl(match[1]) : null;
+    if (ogImageCache.size > 500) ogImageCache.clear();
+    ogImageCache.set(articleUrl, resolved);
+    return resolved;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 let cachedNews: any[] = [];
@@ -106,18 +213,7 @@ async function refreshNewsCache(): Promise<any[]> {
       try {
         const feed = await parser.parseURL(feedUrl);
         return feed.items.map(item => {
-          let imageUrl = null;
-          if (item['media:content']?.$?.url) {
-            imageUrl = item['media:content'].$.url;
-          } else if (item['media:thumbnail']?.$?.url) {
-            imageUrl = item['media:thumbnail'].$.url;
-          } else if (item['content:encoded'] || item.content) {
-            const htmlContent = item['content:encoded'] || item.content || "";
-            const imgMatch = htmlContent.match(/<img[^>]+src="([^">]+)"/);
-            if (imgMatch) {
-              imageUrl = imgMatch[1];
-            }
-          }
+          const imageUrl = extractRssImage(item);
 
           let cleanDesc = item.contentSnippet || "";
           if (!cleanDesc && (item.description || item['content:encoded'] || item.content)) {
@@ -168,6 +264,20 @@ async function refreshNewsCache(): Promise<any[]> {
     }
 
     combinedNews.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+
+    // Backfill missing images (e.g. TechCrunch RSS) from article og:image metadata
+    const missingImgItems = combinedNews
+      .filter((item) => !item.imageUrl && item.link && /^https?:\/\//i.test(item.link))
+      .slice(0, 24);
+    if (missingImgItems.length > 0) {
+      await Promise.allSettled(
+        missingImgItems.map(async (item) => {
+          const og = await fetchOgImage(item.link);
+          if (og) item.imageUrl = og;
+        })
+      );
+    }
+
     if (combinedNews.length > 0) {
       cachedNews = combinedNews.slice(0, 150);
       lastCacheTime = Date.now();
@@ -184,14 +294,59 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
-  // Set permissive CORS for Googlebot and crawlers
+  // Set permissive CORS for public crawler/feed routes (never on authenticated routes)
   app.use((req, res, next) => {
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    if (!req.path.startsWith("/api/autopost")) {
+      res.setHeader("Access-Control-Allow-Origin", "*");
+    }
     next();
   });
 
   // Prewarm cache on server startup in background
   refreshNewsCache().catch(console.error);
+
+  // Silent daily background auto-poster (3 slots/day in Africa/Addis_Ababa time)
+  const AUTOPOST_CHECK_INTERVAL_MS = 20 * 60 * 1000;
+  const checkScheduledAutopost = async () => {
+    if (!hasAutopostCredentials()) return;
+    const hour = getCurrentHourInTimezone();
+    let slot: number | null = null;
+    if (hour >= 9 && hour < 12) slot = 1;
+    else if (hour >= 15 && hour < 18) slot = 2;
+    else if (hour >= 20 && hour < 23) slot = 3;
+    if (!slot) return;
+    try {
+      await runAutopostJob(slot);
+    } catch {
+      // Keep silent and never crash the web server
+    }
+  };
+  setTimeout(() => {
+    checkScheduledAutopost().catch(() => {});
+  }, 60 * 1000);
+  setInterval(() => {
+    checkScheduledAutopost().catch(() => {});
+  }, AUTOPOST_CHECK_INTERVAL_MS);
+
+  // Secured internal/cron trigger route (invisible to site visitors)
+  app.all("/api/autopost", async (req, res) => {
+    if (req.method !== "GET" && req.method !== "POST") {
+      return res.status(405).json({ ok: false, error: "Method not allowed" });
+    }
+    const auth = isCronAuthorized(req.headers.authorization);
+    if (!auth.ok) {
+      return res.status(auth.status).json({ ok: false, error: auth.reason });
+    }
+    const rawSlot = req.query.slot;
+    const parsedSlot = rawSlot !== undefined ? Number(rawSlot) : undefined;
+    const slot = parsedSlot !== undefined && Number.isInteger(parsedSlot) ? parsedSlot : undefined;
+    try {
+      const result = await runAutopostJob(slot);
+      return res.status(result.ok ? 200 : 502).json(result);
+    } catch {
+      return res.status(500).json({ ok: false, error: "Autopost execution failed" });
+    }
+  });
 
   // API Routes
   app.get("/api/news", async (req, res) => {

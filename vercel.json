@@ -17,6 +17,11 @@
     { "source": "/feed.xml", "destination": "/api/rss" },
     { "source": "/rss", "destination": "/api/rss" }
   ],
+  "crons": [
+    { "path": "/api/autopost?slot=1", "schedule": "0 6 * * *" },
+    { "path": "/api/autopost?slot=2", "schedule": "0 12 * * *" },
+    { "path": "/api/autopost?slot=3", "schedule": "0 17 * * *" }
+  ],
   "headers": [
     {
       "source": "/rss.xml",

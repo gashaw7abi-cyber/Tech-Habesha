@@ -175,8 +175,9 @@ const getCachedNews = (): NewsItem[] => {
     localStorage.removeItem('cached_tech_news_v2');
     localStorage.removeItem('cached_tech_news_v3');
     localStorage.removeItem('cached_tech_news_v4');
+    localStorage.removeItem('cached_tech_news_v5');
 
-    const cached = localStorage.getItem('cached_tech_news_v5');
+    const cached = localStorage.getItem('cached_tech_news_v6');
     if (cached) {
       const parsed = JSON.parse(cached);
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -896,7 +897,8 @@ export default function App() {
         cleanList.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         setNews(cleanList);
         try {
-          localStorage.setItem('cached_tech_news_v5', JSON.stringify(cleanList.slice(0, 100)));
+          localStorage.setItem('cached_tech_news_v6', JSON.stringify(cleanList.slice(0, 100)));
+          localStorage.removeItem('cached_tech_news_v5');
           localStorage.removeItem('cached_tech_news_v4');
           localStorage.removeItem('cached_tech_news_v3');
           localStorage.removeItem('cached_tech_news_v2');
@@ -1523,8 +1525,9 @@ export default function App() {
                 {selectedNews.imageUrl && (
                   <div className="mb-6 rounded-2xl overflow-hidden bg-slate-900/90 border border-slate-800 flex items-center justify-center p-2">
                     <img 
-                      src={selectedNews.imageUrl} 
+                      src={decodeImageUrl(selectedNews.imageUrl)} 
                       alt={selectedNews.title} 
+                      referrerPolicy="no-referrer"
                       className="w-full h-auto max-h-[500px] object-contain rounded-xl shadow-2xl"
                     />
                   </div>
@@ -2273,26 +2276,36 @@ function EventCard({ date, title, location, tags }: { date: string, title: strin
 
 type NewsCardVariant = "lead" | "hero-wide" | "compact" | "grid";
 
+const decodeImageUrl = (raw?: string): string => {
+  if (!raw || typeof raw !== "string") return "";
+  return raw
+    .replace(/&#0*38;|&#x0*26;|&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .trim();
+};
+
 const NewsImage: React.FC<{ src?: string; alt: string; className?: string; imgClassName?: string }> = ({
   src,
   alt,
   className = "",
   imgClassName = "",
 }) => {
+  const cleanSrc = decodeImageUrl(src);
   const [failed, setFailed] = useState(false);
 
-  if (!src || failed) {
-    return (
-      <div className={`bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 flex flex-col items-center justify-center text-slate-600 ${className}`}>
-        <Newspaper className="w-8 h-8 text-emerald-500/40" />
-      </div>
-    );
+  useEffect(() => {
+    setFailed(false);
+  }, [cleanSrc]);
+
+  if (!cleanSrc || failed) {
+    return null;
   }
 
   return (
     <div className={`bg-slate-900 overflow-hidden relative flex items-center justify-center ${className}`}>
       <img
-        src={src}
+        src={cleanSrc}
         alt={alt}
         referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
