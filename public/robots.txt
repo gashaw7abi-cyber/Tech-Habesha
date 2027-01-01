@@ -10,5 +10,11 @@ Allow: /
 User-agent: Google-Favicon
 Allow: /
 
+User-agent: Mediapartners-Google
+Allow: /
+
+User-agent: Google-Display-Ads-Bot
+Allow: /
+
 Sitemap: https://www.techhabesha.com.et/sitemap.xml
 
